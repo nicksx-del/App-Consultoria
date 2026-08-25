@@ -718,6 +718,28 @@ function CompletionMetric({ label, value, icon }: { label: string; value: string
   );
 }
 
+function FocusDetailToggle({
+  open,
+  label,
+  helper,
+  onPress,
+}: {
+  open: boolean;
+  label: string;
+  helper: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.detailToggleButton, open && styles.detailToggleButtonActive, pressed && styles.pressed]}>
+      <View style={styles.detailToggleCopy}>
+        <Text style={[styles.detailToggleLabel, open && styles.detailToggleLabelActive]}>{label}</Text>
+        <Text style={[styles.detailToggleHelper, open && styles.detailToggleHelperActive]}>{helper}</Text>
+      </View>
+      <Feather name={open ? 'chevron-up' : 'chevron-down'} size={16} color={open ? '#061007' : '#9CF02E'} />
+    </Pressable>
+  );
+}
+
 function WorkoutCompletionCard({
   summary,
   cardRef,
@@ -821,6 +843,7 @@ function WorkoutCompletionCard({
 function WorkoutFocusCard({
   item,
   totalItems,
+  nextItem,
   record,
   onUpdateSet,
   onRegisterSet,
@@ -828,11 +851,13 @@ function WorkoutFocusCard({
 }: {
   item: FocusSetItem;
   totalItems: number;
+  nextItem?: FocusSetItem | null;
   record?: ExerciseRecordSummary;
   onUpdateSet: (exerciseId: string, setId: string, field: SetField, value: string) => void;
   onRegisterSet: (exerciseId: string, setId: string) => void;
   onMove: (direction: 'previous' | 'next') => void;
 }) {
+  const [showSetDetails, setShowSetDetails] = useState(false);
   const meta = setKind(item.set);
   const quality = executionQualityMeta(item.set.executionQuality);
   const selectedRir = normalizeRirOption(item.set.actualRir);
@@ -841,6 +866,10 @@ function WorkoutFocusCard({
   const oneRepMax = estimateOneRepMax(weight, reps);
   const setVolume = weight * reps;
   const progressPercent = totalItems ? Math.round(((item.globalIndex + 1) / totalItems) * 100) : 0;
+
+  useEffect(() => {
+    setShowSetDetails(Boolean(item.set.notes || item.set.actualRir || item.set.executionQuality));
+  }, [item.key, item.set.actualRir, item.set.executionQuality, item.set.notes]);
 
   return (
     <LinearGradient
@@ -922,6 +951,25 @@ function WorkoutFocusCard({
         </View>
       </View>
 
+      <View style={styles.nextCueCard}>
+        <View style={styles.nextCueCopy}>
+          <Text style={styles.kicker}>Proximo passo</Text>
+          <Text style={styles.nextCueTitle}>{nextItem ? nextItem.exercise.exerciseName : 'Ultima serie do treino'}</Text>
+          <Text style={styles.nextCueText}>
+            {nextItem ? `Depois dessa serie voce segue para S${nextItem.set.setIndex}.` : 'Feche essa serie e finalize ou revise o mapa do treino.'}
+          </Text>
+        </View>
+      </View>
+
+      <FocusDetailToggle
+        open={showSetDetails}
+        label="Ajustes da serie"
+        helper="Observacoes, RIR e tecnica ficam aqui"
+        onPress={() => setShowSetDetails((current) => !current)}
+      />
+
+      {showSetDetails ? (
+        <>
       <View style={styles.focusNotesSection}>
         <View style={styles.metricTitleRow}>
           <MaterialCommunityIcons name="note-edit-outline" size={14} color="#9CF02E" />
@@ -987,6 +1035,8 @@ function WorkoutFocusCard({
           })}
         </View>
       </View>
+        </>
+      ) : null}
 
       <View style={styles.focusActions}>
         <Pressable onPress={() => onMove('previous')} style={({ pressed }) => [styles.focusNavButton, pressed && styles.pressed]}>
@@ -2696,6 +2746,7 @@ export function StudentWorkoutRunner({
                     <WorkoutFocusCard
                       item={focusItem}
                       totalItems={focusItems.length}
+                      nextItem={focusItems[focusItem.globalIndex + 1] ?? null}
                       record={exerciseRecords.get(normalizeExerciseKey(focusItem.exercise.exerciseName))}
                       onUpdateSet={updateSet}
                       onRegisterSet={toggleSet}
@@ -2831,6 +2882,7 @@ export function StudentWorkoutRunner({
 const styles = StyleSheet.create({
   container: {
     gap: 16,
+    paddingBottom: 132,
   },
   kicker: {
     color: '#9CF02E',
@@ -3400,6 +3452,62 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '900',
   },
+  nextCueCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.16)',
+    backgroundColor: 'rgba(255, 255, 255, 0.035)',
+    padding: 12,
+  },
+  nextCueCopy: {
+    gap: 4,
+  },
+  nextCueTitle: {
+    color: '#F2FFE8',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  nextCueText: {
+    color: 'rgba(220, 244, 200, 0.62)',
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '700',
+  },
+  detailToggleButton: {
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.16)',
+    backgroundColor: 'rgba(255, 255, 255, 0.035)',
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  detailToggleButtonActive: {
+    borderColor: '#9CF02E',
+    backgroundColor: '#9CF02E',
+  },
+  detailToggleCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  detailToggleLabel: {
+    color: '#F2FFE8',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  detailToggleLabelActive: {
+    color: '#061007',
+  },
+  detailToggleHelper: {
+    color: 'rgba(220, 244, 200, 0.56)',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  detailToggleHelperActive: {
+    color: 'rgba(6, 16, 7, 0.72)',
+  },
   focusNotesSection: {
     gap: 9,
   },
@@ -3486,6 +3594,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 9,
+    marginTop: 4,
   },
   workoutToolButton: {
     flex: 1,
@@ -4182,6 +4291,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
+    paddingBottom: 18,
+    marginBottom: 10,
   },
   primaryButton: {
     flex: 1,

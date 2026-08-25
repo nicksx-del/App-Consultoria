@@ -215,6 +215,43 @@ async function createLocalStudentFallback(consultancyId: string, payload: Studen
   return localStudent;
 }
 
+export async function upsertLocalStudent(student: Student) {
+  const session = (await supabase.auth.getSession()).data.session;
+  const trainerId = session?.user?.id || student.trainer_id || 'local-trainer';
+  const storageKey = `@consultoria:local-students:${trainerId}`;
+  let localStudents: Student[] = [];
+
+  try {
+    const rawLocal = await AsyncStorage.getItem(storageKey);
+    if (rawLocal) {
+      localStudents = JSON.parse(rawLocal) as Student[];
+    }
+  } catch (e) {
+    console.warn('Failed to load local students', e);
+  }
+
+  const existingIndex = localStudents.findIndex((current) => current.id === student.id);
+  const nextStudent = {
+    ...student,
+    trainer_id: trainerId,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (existingIndex >= 0) {
+    localStudents[existingIndex] = nextStudent;
+  } else {
+    localStudents.unshift(nextStudent);
+  }
+
+  try {
+    await AsyncStorage.setItem(storageKey, JSON.stringify(localStudents));
+  } catch (e) {
+    console.warn('Failed to save local students', e);
+  }
+
+  return nextStudent;
+}
+
 export async function fetchTrainerStudents(trainerId: string) {
   let remoteStudents: Student[] = [];
   try {

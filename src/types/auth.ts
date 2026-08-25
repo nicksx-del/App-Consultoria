@@ -1,6 +1,6 @@
 export type AuthRole = 'trainer' | 'student';
 
-export type AppScreen = 'home' | 'login' | 'signup' | 'verify-email';
+export type AppScreen = 'home' | 'login' | 'signup' | 'verify-email' | 'design-test';
 
 export type Profile = {
   id: string;
