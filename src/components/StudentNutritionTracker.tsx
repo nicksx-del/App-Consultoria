@@ -221,17 +221,26 @@ export function StudentNutritionTracker({
   const [localError, setLocalError] = useState<string | null>(null);
   const [replacementTarget, setReplacementTarget] = useState<null | { mealId: string; foodId: string }>(null);
   const [replacementNotes, setReplacementNotes] = useState('');
+  const [expandedMealId, setExpandedMealId] = useState<string | null>(null);
 
   const selectedWeekday = getWeekdayFromDate(logDate);
   const selectedMeals = plan?.meals.filter((meal) => meal.weekday === selectedWeekday) ?? [];
+  const selectedMealIds = new Set(selectedMeals.map((meal) => meal.id));
   const logsByMeal = useMemo(() => new Map(mealLogs.map((log) => [log.mealId, log])), [mealLogs]);
   const targetTotals = plan ? resolveTargetTotals(plan, selectedWeekday) : emptyTotals;
   const consumedTotals = plan ? calculateConsumedTotals(plan, mealLogs, logDate, selectedWeekday) : emptyTotals;
   const remainingTotals = calculateRemainingTotals(targetTotals, consumedTotals);
-  const completedMeals = mealLogs.filter((log) => log.status === 'eaten' || log.status === 'partial').length;
+  const completedMeals = mealLogs.filter(
+    (log) => selectedMealIds.has(log.mealId) && (log.status === 'eaten' || log.status === 'partial'),
+  ).length;
   const completedPercent = selectedMeals.length ? Math.round((completedMeals / selectedMeals.length) * 100) : 0;
   const calorieGap = targetTotals.calories - consumedTotals.calories;
   const phase = plan ? getActivePhase(plan) : null;
+  const nextPendingMeal =
+    selectedMeals.find((meal) => {
+      const status = logsByMeal.get(meal.id)?.status ?? 'planned';
+      return status !== 'eaten';
+    }) ?? selectedMeals[0] ?? null;
 
   useEffect(() => {
     setNotesDrafts(
@@ -243,6 +252,25 @@ export function StudentNutritionTracker({
     setReplacementTarget(null);
     setReplacementNotes('');
   }, [logDate, student.id]);
+
+  useEffect(() => {
+    if (!selectedMeals.length) {
+      setExpandedMealId(null);
+      return;
+    }
+
+    if (expandedMealId && selectedMeals.some((meal) => meal.id === expandedMealId)) {
+      return;
+    }
+
+    const firstPendingMeal =
+      selectedMeals.find((meal) => {
+        const status = logsByMeal.get(meal.id)?.status ?? 'planned';
+        return status !== 'eaten';
+      }) ?? selectedMeals[0];
+
+    setExpandedMealId(firstPendingMeal?.id ?? null);
+  }, [expandedMealId, logsByMeal, selectedMeals]);
 
   const handleWeekdayPress = (weekday: NutritionWeekday) => {
     onChangeLogDate(getDateForWeekdayInCurrentWeek(weekday));
@@ -302,19 +330,24 @@ export function StudentNutritionTracker({
       built.substitution,
     ];
 
-    await onSaveMealLog({
-      planId: plan?.id ?? null,
-      meal,
-      logDate,
-      weekday: selectedWeekday,
-      status: currentLog?.status ?? 'planned',
-      notes: notesDrafts[meal.id] ?? '',
-      consumedFoods: nextFoods,
-      substitutions: nextSubstitutions,
-    });
+    try {
+      await onSaveMealLog({
+        planId: plan?.id ?? null,
+        meal,
+        logDate,
+        weekday: selectedWeekday,
+        status: currentLog?.status ?? 'planned',
+        notes: notesDrafts[meal.id] ?? '',
+        consumedFoods: nextFoods,
+        substitutions: nextSubstitutions,
+      });
 
-    setReplacementTarget(null);
-    setReplacementNotes('');
+      setReplacementTarget(null);
+      setReplacementNotes('');
+      setLocalError(null);
+    } catch {
+      setLocalError('Nao foi possivel trocar esse alimento agora.');
+    }
   };
 
   return (
@@ -430,6 +463,24 @@ export function StudentNutritionTracker({
                 <Text style={styles.remainingLabel}>gorduras</Text>
               </View>
             </View>
+
+            <View style={styles.quickActionRow}>
+              <Pressable
+                onPress={() => {
+                  if (nextPendingMeal) {
+                    setExpandedMealId(nextPendingMeal.id);
+                  }
+                }}
+                style={({ pressed }) => [styles.quickActionButton, styles.quickActionButtonPrimary, pressed && styles.pressed]}
+              >
+                <MaterialCommunityIcons name="silverware-fork-knife" size={15} color="#061007" />
+                <Text style={styles.quickActionButtonPrimaryText}>Proxima refeicao</Text>
+              </Pressable>
+              <View style={styles.quickBadge}>
+                <MaterialCommunityIcons name="check-circle-outline" size={14} color="#9CF02E" />
+                <Text style={styles.quickBadgeText}>{selectedMeals.length - completedMeals} pendentes</Text>
+              </View>
+            </View>
           </View>
 
           <View style={styles.mealList}>
@@ -449,10 +500,15 @@ export function StudentNutritionTracker({
                       { calories: 0, protein: 0, carbs: 0, fat: 0 },
                     )
                   : calculateMealTotals(meal);
+                const expanded = expandedMealId === meal.id;
+                const previewFoods = consumedFoods.slice(0, 2).map((food) => food.name).join(' / ');
 
                 return (
                   <View key={meal.id} style={styles.mealCard}>
-                    <View style={styles.mealHeader}>
+                    <Pressable
+                      onPress={() => setExpandedMealId((current) => (current === meal.id ? null : meal.id))}
+                      style={({ pressed }) => [styles.mealHeader, pressed && styles.pressed]}
+                    >
                       <View style={styles.mealIcon}>
                         <MaterialCommunityIcons name="silverware-fork-knife" size={18} color="#061007" />
                       </View>
@@ -461,14 +517,40 @@ export function StudentNutritionTracker({
                         <Text style={styles.mealMeta}>
                           {formatMacro(mealTotals.calories, ' kcal')} / P {formatMacro(mealTotals.protein, 'g')} / C {formatMacro(mealTotals.carbs, 'g')} / G {formatMacro(mealTotals.fat, 'g')}
                         </Text>
+                        {!expanded ? <Text style={styles.mealPreviewText}>{previewFoods || 'Toque para abrir e marcar.'}</Text> : null}
                       </View>
-                      <View style={[styles.statusPill, { backgroundColor: statusMeta[status].background, borderColor: statusMeta[status].color }]}>
-                        <MaterialCommunityIcons name={statusMeta[status].icon} size={13} color={statusMeta[status].color} />
-                        <Text style={[styles.statusPillText, { color: statusMeta[status].color }]}>{mealStatusLabels[status]}</Text>
+                      <View style={styles.mealHeaderActions}>
+                        <View style={[styles.statusPill, { backgroundColor: statusMeta[status].background, borderColor: statusMeta[status].color }]}>
+                          <MaterialCommunityIcons name={statusMeta[status].icon} size={13} color={statusMeta[status].color} />
+                          <Text style={[styles.statusPillText, { color: statusMeta[status].color }]}>{mealStatusLabels[status]}</Text>
+                        </View>
+                        <Feather name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color="#9CF02E" />
                       </View>
-                    </View>
+                    </Pressable>
 
-                    <View style={styles.foodList}>
+                    {!expanded ? (
+                      <View style={styles.mealCollapsedActions}>
+                        <Pressable
+                          onPress={() => void saveMeal(meal, status === 'eaten' ? 'planned' : 'eaten')}
+                          style={({ pressed }) => [
+                            styles.mealQuickButton,
+                            status === 'eaten' ? styles.mealQuickButtonMuted : styles.mealQuickButtonPrimary,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <MaterialCommunityIcons
+                            name={status === 'eaten' ? 'backup-restore' : 'check'}
+                            size={14}
+                            color={status === 'eaten' ? '#9CF02E' : '#061007'}
+                          />
+                          <Text style={status === 'eaten' ? styles.mealQuickButtonMutedText : styles.mealQuickButtonPrimaryText}>
+                            {status === 'eaten' ? 'Reabrir' : 'Marcar refeicao'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    {expanded ? <View style={styles.foodList}>
                       {consumedFoods.map((food) => {
                         const targetFood = meal.foods.find((item) => item.id === (food.originalFoodId ?? food.id)) ?? food;
                         const replacementOpen =
@@ -530,12 +612,12 @@ export function StudentNutritionTracker({
                           </View>
                         );
                       })}
-                    </View>
+                    </View> : null}
 
-                    {meal.notes ? <Text style={styles.mealNotes}>{meal.notes}</Text> : null}
+                    {expanded && meal.notes ? <Text style={styles.mealNotes}>{meal.notes}</Text> : null}
 
-                    <View style={styles.statusRow}>
-                      {(['eaten', 'partial', 'skipped'] as MealLogStatus[]).map((item) => (
+                    {expanded ? <View style={styles.statusRow}>
+                      {(['planned', 'eaten', 'partial', 'skipped'] as MealLogStatus[]).map((item) => (
                         <MealStatusButton
                           key={item}
                           status={item}
@@ -543,9 +625,9 @@ export function StudentNutritionTracker({
                           onPress={() => void saveMeal(meal, item)}
                         />
                       ))}
-                    </View>
+                    </View> : null}
 
-                    <View style={styles.noteBox}>
+                    {expanded ? <View style={styles.noteBox}>
                       <TextInput
                         value={notesDrafts[meal.id] ?? ''}
                         placeholder="Observação rápida para o coach..."
@@ -560,7 +642,7 @@ export function StudentNutritionTracker({
                       >
                         {saving ? <ActivityIndicator color="#061007" size="small" /> : <Feather name="save" size={14} color="#061007" />}
                       </Pressable>
-                    </View>
+                    </View> : null}
                   </View>
                 );
               })
@@ -832,6 +914,48 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 10,
   },
+  quickActionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    alignItems: 'center',
+  },
+  quickActionButton: {
+    minHeight: 42,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  quickActionButtonPrimary: {
+    backgroundColor: '#9CF02E',
+  },
+  quickActionButtonPrimaryText: {
+    color: '#061007',
+    fontSize: 12,
+    fontWeight: '900',
+    textTransform: 'uppercase',
+  },
+  quickBadge: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.18)',
+    backgroundColor: 'rgba(156, 240, 46, 0.08)',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  quickBadgeText: {
+    color: '#DCF4C8',
+    fontSize: 11,
+    fontWeight: '900',
+    textTransform: 'uppercase',
+  },
   remainingItem: {
     flex: 1,
     minWidth: 110,
@@ -868,6 +992,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 11,
   },
+  mealHeaderActions: {
+    alignItems: 'flex-end',
+    gap: 8,
+  },
   mealIcon: {
     width: 38,
     height: 38,
@@ -889,6 +1017,39 @@ const styles = StyleSheet.create({
     color: 'rgba(232, 246, 221, 0.55)',
     fontSize: 11,
     fontWeight: '800',
+  },
+  mealPreviewText: {
+    marginTop: 5,
+    color: 'rgba(220, 244, 200, 0.58)',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  mealCollapsedActions: {
+    paddingTop: 2,
+  },
+  mealQuickButton: {
+    alignSelf: 'flex-start',
+    minHeight: 40,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  mealQuickButtonPrimary: {
+    backgroundColor: '#9CF02E',
+  },
+  mealQuickButtonMuted: {
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.18)',
+    backgroundColor: 'rgba(156, 240, 46, 0.08)',
+  },
+  mealQuickButtonMutedText: {
+    color: '#9CF02E',
+    fontSize: 11,
+    fontWeight: '900',
+    textTransform: 'uppercase',
   },
   statusPill: {
     borderRadius: 999,

@@ -1,7 +1,9 @@
-﻿import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, useWindowDimensions, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   type KeyboardTypeOptions,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -94,6 +96,7 @@ type TextFieldProps = {
   placeholder?: string;
   keyboardType?: KeyboardTypeOptions;
   multiline?: boolean;
+  compact?: boolean;
   editable?: boolean;
   onChangeText: (value: string) => void;
 };
@@ -101,11 +104,14 @@ type TextFieldProps = {
 type FoodDraft = Omit<MealFood, 'id'>;
 
 const builderTabs: Array<{ id: NutritionBuilderTab; label: string; icon: IconName }> = [
-  { id: 'control', label: 'Controle', icon: 'calculator-variant-outline' },
-  { id: 'phases', label: 'Fases', icon: 'chart-timeline-variant' },
+  { id: 'control', label: 'Metas', icon: 'calculator-variant-outline' },
+  { id: 'phases', label: 'Protocolo', icon: 'chart-timeline-variant' },
   { id: 'meals', label: 'Refeições', icon: 'silverware-fork-knife' },
-  { id: 'summary', label: 'Resumo', icon: 'chart-donut' },
+  { id: 'summary', label: 'Revisão', icon: 'chart-donut' },
 ];
+
+const quickMealPresets = ['Café da manhã', 'Almoço', 'Lanche', 'Jantar', 'Ceia'] as const;
+const standardDayMeals = quickMealPresets.slice(0, 4);
 
 const emptyFoodDraft: FoodDraft = {
   name: '',
@@ -154,6 +160,22 @@ function formatMacro(value: number | null | undefined, suffix = 'g') {
   return typeof value === 'number' ? `${Math.round(value).toLocaleString('pt-BR')}${suffix}` : '0g';
 }
 
+function foodCountLabel(count: number) {
+  return `${count} ${count === 1 ? 'alimento' : 'alimentos'}`;
+}
+
+function cloneLibraryItem(item: NutritionLibraryItem): NutritionLibraryItem {
+  return {
+    ...item,
+    portionValues: { ...item.portionValues },
+    per100gValues: { ...item.per100gValues },
+  };
+}
+
+function mealCountLabel(count: number) {
+  return `${count} ${count === 1 ? 'refeição' : 'refeições'}`;
+}
+
 function macroCalories(totals: MacroTotals) {
   return totals.protein * 4 + totals.carbs * 4 + totals.fat * 9;
 }
@@ -168,6 +190,32 @@ function percent(current: number, target: number) {
 
 function toNumberInput(value: string, fallback = 0) {
   return parseNutritionNumber(value) ?? fallback;
+}
+
+function getNutritionValidationMessage(plan: StudentNutritionPlan) {
+  if (!plan.phases.length) {
+    return 'Crie pelo menos uma fase com as metas nutricionais.';
+  }
+
+  if (!plan.meals.length) {
+    return 'Adicione pelo menos uma refeição ao plano.';
+  }
+
+  for (const meal of plan.meals) {
+    if (!meal.name.trim()) {
+      return 'Informe o nome de todas as refeições.';
+    }
+
+    if (!meal.foods.length) {
+      return `Adicione pelo menos um alimento em "${meal.name}".`;
+    }
+
+    if (meal.foods.some((food) => !food.name.trim() || !food.quantity.trim())) {
+      return `Revise o nome e a quantidade dos alimentos em "${meal.name}".`;
+    }
+  }
+
+  return null;
 }
 
 function Section({ eyebrow, title, description, icon, expanded = true, onToggle, children }: SectionProps) {
@@ -210,11 +258,12 @@ function TextField({
   placeholder,
   keyboardType = 'default',
   multiline = false,
+  compact = false,
   editable = true,
   onChangeText,
 }: TextFieldProps) {
   return (
-    <View style={styles.fieldWrap}>
+    <View style={[styles.fieldWrap, compact && styles.fieldWrapCompact]}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         value={value}
@@ -224,7 +273,13 @@ function TextField({
         multiline={multiline}
         editable={editable}
         onChangeText={onChangeText}
-        style={[styles.input, multiline && styles.multilineInput, !editable && styles.disabledInput]}
+        style={[
+          styles.input,
+          multiline && styles.multilineInput,
+          compact && styles.inputCompact,
+          compact && multiline && styles.multilineInputCompact,
+          !editable && styles.disabledInput,
+        ]}
       />
     </View>
   );
@@ -399,16 +454,18 @@ export function NutritionBuilder({
   onSaveLibrary,
   onSave,
 }: NutritionBuilderProps) {
+  const { width } = useWindowDimensions();
+  const isCompactMobile = Platform.OS !== 'web' && width < 768;
   const [draft, setDraft] = useState<StudentNutritionPlan | null>(plan);
-  const [activeTab, setActiveTab] = useState<NutritionBuilderTab>('control');
+  const [activeTab, setActiveTab] = useState<NutritionBuilderTab>(isCompactMobile ? 'control' : 'meals');
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
     physical: true,
-    formula: true,
-    activity: true,
+    formula: false,
+    activity: false,
     targets: true,
     phases: true,
     meals: true,
-    library: true,
+    library: false,
     summary: true,
   });
   const [selectedWeekday, setSelectedWeekday] = useState<NutritionWeekday>(getCurrentWeekday());
@@ -425,6 +482,7 @@ export function NutritionBuilder({
   const [usdaLoading, setUsdaLoading] = useState(false);
   const [usdaError, setUsdaError] = useState<string | null>(null);
   const [usdaImportedIds, setUsdaImportedIds] = useState<Record<string, boolean>>({});
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     setDraft(plan);
@@ -475,7 +533,14 @@ export function NutritionBuilder({
   const tdee = draft ? calculateTdee(draft.config) : null;
   const bmi = draft ? calculateBmi(draft.config.weightKg, draft.config.heightCm) : null;
   const coachTargets = draft ? calculateCoachMacroTargets(draft.config, studentGoal) : null;
+  const hasUnsavedChanges = Boolean(draft) && (!plan?.id || JSON.stringify(draft) !== JSON.stringify(plan));
+  const validationMessage = draft ? getNutritionValidationMessage(draft) : null;
 
+  useEffect(() => {
+    if (isCompactMobile && activeTab === 'library') {
+      setActiveTab('control');
+    }
+  }, [activeTab, isCompactMobile]);
   function toggleSection(section: SectionKey) {
     setOpenSections((current) => ({ ...current, [section]: !current[section] }));
   }
@@ -515,8 +580,9 @@ export function NutritionBuilder({
     }));
   }
 
-  function saveLibraryDraft() {
+  async function saveLibraryDraft() {
     if (!libraryDraft?.name.trim() || !draft) {
+      setFeedback('Informe o nome do alimento antes de salvar na biblioteca.');
       return;
     }
 
@@ -528,12 +594,24 @@ export function NutritionBuilder({
       createdAt: libraryDraft.createdAt ?? new Date().toISOString(),
     };
 
-    void onSaveLibrary(buildNextLibraryItems(nextItem));
-    setLibraryDraft(createEmptyLibraryItem(draft.trainerId, draft.consultancyId));
+    try {
+      await onSaveLibrary(buildNextLibraryItems(nextItem));
+      setLibraryDraft(createEmptyLibraryItem(draft.trainerId, draft.consultancyId));
+      setFeedback(`"${nextItem.name}" salvo na biblioteca.`);
+    } catch {
+      setFeedback('Nao foi possivel salvar este alimento na biblioteca agora.');
+    }
   }
 
-  function removeLibraryItem(itemId: string) {
-    void onSaveLibrary(foodLibrary.filter((item) => item.id !== itemId));
+  async function removeLibraryItem(itemId: string) {
+    const targetItem = foodLibrary.find((item) => item.id === itemId);
+
+    try {
+      await onSaveLibrary(foodLibrary.filter((item) => item.id !== itemId));
+      setFeedback(targetItem ? `"${targetItem.name}" removido da biblioteca.` : 'Alimento removido da biblioteca.');
+    } catch {
+      setFeedback('Nao foi possivel remover este alimento da biblioteca agora.');
+    }
   }
 
   function buildNextLibraryItems(nextItem: NutritionLibraryItem) {
@@ -597,8 +675,13 @@ export function NutritionBuilder({
       updatedAt: new Date().toISOString(),
     };
 
-    await onSaveLibrary(buildNextLibraryItems(importedItem));
-    setUsdaImportedIds((current) => ({ ...current, [result.externalId]: true }));
+    try {
+      await onSaveLibrary(buildNextLibraryItems(importedItem));
+      setUsdaImportedIds((current) => ({ ...current, [result.externalId]: true }));
+      setFeedback(`${importedItem.name} importado da USDA para a biblioteca.`);
+    } catch {
+      setFeedback('Nao foi possivel importar este alimento da USDA agora.');
+    }
   }
 
   function addFoodFromLibrary(mealId: string, item: NutritionLibraryItem) {
@@ -608,20 +691,81 @@ export function NutritionBuilder({
         meal.id === mealId ? { ...meal, foods: [...meal.foods, createFoodFromLibraryItem(item)] } : meal,
       ),
     }));
+    setFeedback(`${item.name} adicionado à refeição.`);
   }
 
-  function addMeal() {
-    if (!newMealName.trim()) {
+  function addMealWithName(name: string) {
+    if (!name.trim()) {
       return;
     }
 
-    const meal = createEmptyMeal(selectedWeekday, newMealName);
+    const meal = createEmptyMeal(selectedWeekday, name);
     updateDraft((current) => ({
       ...current,
       meals: [...current.meals, meal],
     }));
     setExpandedMealId(meal.id);
     setNewMealName('');
+  }
+
+  function addMeal() {
+    addMealWithName(newMealName);
+  }
+
+  function createStandardDay() {
+    if (!canInteract) {
+      return;
+    }
+
+    const existingNames = new Set(selectedMeals.map((meal) => meal.name.trim().toLocaleLowerCase('pt-BR')));
+    const mealsToAdd = standardDayMeals
+      .filter((name) => !existingNames.has(name.toLocaleLowerCase('pt-BR')))
+      .map((name) => createEmptyMeal(selectedWeekday, name));
+
+    if (!mealsToAdd.length) {
+      setFeedback('O dia já possui a estrutura padrão de refeições.');
+      return;
+    }
+
+    updateDraft((current) => ({
+      ...current,
+      meals: [...current.meals, ...mealsToAdd],
+    }));
+    setExpandedMealId(mealsToAdd[0]?.id ?? null);
+    setFeedback(`${mealsToAdd.length} refeições adicionadas em ${nutritionWeekdayLabels[selectedWeekday]}.`);
+  }
+
+  function repeatDayInEmptyDays() {
+    if (!canInteract || !selectedMeals.length) {
+      return;
+    }
+
+    const occupiedDays = new Set(draft?.meals.map((meal) => meal.weekday) ?? []);
+    const emptyDays = nutritionWeekdayOrder.filter(
+      (weekday) => weekday !== selectedWeekday && !occupiedDays.has(weekday),
+    );
+
+    if (!emptyDays.length) {
+      setFeedback('Todos os outros dias já possuem refeições.');
+      return;
+    }
+
+    const replicatedMeals = emptyDays.flatMap((weekday) =>
+      selectedMeals.map((meal) => ({
+        ...createEmptyMeal(weekday, meal.name),
+        notes: meal.notes,
+        foods: meal.foods.map((food) => ({
+          ...food,
+          id: createEmptyFood().id,
+        })),
+      })),
+    );
+
+    updateDraft((current) => ({
+      ...current,
+      meals: [...current.meals, ...replicatedMeals],
+    }));
+    setFeedback(`Cardápio repetido em ${emptyDays.length} dias vazios.`);
   }
 
   function removeMeal(mealId: string) {
@@ -665,10 +809,15 @@ export function NutritionBuilder({
 
   function addFood(mealId: string) {
     const form = foodDrafts[mealId] ?? emptyFoodDraft;
+    if (!form.name.trim()) {
+      setFeedback('Informe pelo menos o nome do alimento antes de adicionar.');
+      return;
+    }
+
     const food = {
       ...createEmptyFood(),
       ...form,
-      name: form.name.trim() || 'Novo alimento',
+      name: form.name.trim(),
     };
 
     updateDraft((current) => ({
@@ -683,6 +832,7 @@ export function NutritionBuilder({
       ),
     }));
     setFoodDrafts((current) => ({ ...current, [mealId]: emptyFoodDraft }));
+    setFeedback(`${food.name} adicionado à refeição.`);
   }
 
   function updateFood(mealId: string, food: MealFood) {
@@ -718,7 +868,47 @@ export function NutritionBuilder({
       return;
     }
 
-    await onSave(draft);
+    if (validationMessage) {
+      setFeedback(validationMessage);
+      return;
+    }
+
+    try {
+      await onSave(draft);
+      setFeedback('Plano alimentar salvo e liberado para o aluno.');
+    } catch {
+      setFeedback('Nao foi possivel salvar o plano alimentar agora.');
+    }
+  }
+
+  function handleDiscardChanges() {
+    if (!plan || !hasUnsavedChanges || saving) {
+      return;
+    }
+
+    const discardChanges = () => {
+      setDraft(plan);
+      setExpandedMealId(null);
+      setEditingPhaseId(null);
+      setFoodDrafts({});
+      setFeedback('Alterações descartadas.');
+    };
+
+    if (Platform.OS === 'web') {
+      if (globalThis.confirm('Descartar alterações? A dieta voltará para a última versão salva.')) {
+        discardChanges();
+      }
+      return;
+    }
+
+    Alert.alert(
+      'Descartar alterações?',
+      'A dieta voltará para a última versão salva.',
+      [
+        { text: 'Continuar editando', style: 'cancel' },
+        { text: 'Descartar', style: 'destructive', onPress: discardChanges },
+      ],
+    );
   }
 
   function handleRebuildPhases() {
@@ -786,26 +976,57 @@ export function NutritionBuilder({
           <View style={styles.heroCopy}>
             <Text style={styles.kicker}>Plano alimentar</Text>
             <Text style={styles.heroTitle}>{draft.config.protocolName || 'Plano alimentar'}</Text>
-            <Text style={styles.heroSubtitle}>{studentName} · fases, refeições e macros em um único painel.</Text>
+            <Text style={styles.heroSubtitle}>{studentName} · organize as refeições, confira os macros e libere o plano.</Text>
           </View>
-
-          {canEdit ? (
-            <Pressable
-              onPress={() => void handleSave()}
-              disabled={saving}
-              style={({ pressed }) => [styles.saveButton, saving && styles.disabledButton, pressed && !saving && styles.pressed]}
-            >
-              {saving ? <ActivityIndicator color="#061007" size="small" /> : <Feather name="save" size={15} color="#061007" />}
-              <Text style={styles.saveButtonText}>{saving ? 'Salvando' : 'Salvar plano'}</Text>
-            </Pressable>
-          ) : null}
         </View>
 
         <View style={styles.heroStats}>
           <MetricCard label="Fase atual" value={activePhase?.name ?? 'Criar fase'} hint={formatKcal(activePhaseCalories)} icon="flag-checkered" />
-          <MetricCard label="Refeições" value={String(totalMeals)} hint={`${totalFoods} alimentos`} icon="silverware-fork-knife" />
+          <MetricCard label="Refeições" value={String(totalMeals)} hint={foodCountLabel(totalFoods)} icon="silverware-fork-knife" />
           <MetricCard label="Hoje" value={formatKcal(dayTotals.calories)} hint={`${percent(dayTotals.calories, activePhaseCalories)}% da meta`} icon="calendar-today" />
         </View>
+
+        {canEdit ? (
+          <View style={styles.saveBar}>
+            <View style={styles.saveStatus}>
+              <View style={[styles.saveStatusDot, hasUnsavedChanges && styles.saveStatusDotPending]} />
+              <View style={styles.saveStatusCopy}>
+                <Text style={styles.saveStatusTitle}>
+                  {hasUnsavedChanges ? 'Alterações pendentes' : 'Plano atualizado'}
+                </Text>
+                <Text style={styles.saveStatusText}>
+                  {validationMessage ?? (hasUnsavedChanges ? 'Revise e salve para liberar ao aluno.' : 'Tudo salvo para o aluno.')}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.saveActions}>
+              <Pressable
+                onPress={handleDiscardChanges}
+                disabled={!hasUnsavedChanges || saving || !plan?.id}
+                style={({ pressed }) => [
+                  styles.discardButton,
+                  (!hasUnsavedChanges || saving || !plan?.id) && styles.disabledButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Feather name="rotate-ccw" size={14} color="#9CF02E" />
+                <Text style={styles.discardButtonText}>Descartar</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void handleSave()}
+                disabled={saving || !hasUnsavedChanges}
+                style={({ pressed }) => [
+                  styles.saveButton,
+                  (saving || !hasUnsavedChanges) && styles.disabledButton,
+                  pressed && !saving && styles.pressed,
+                ]}
+              >
+                {saving ? <ActivityIndicator color="#061007" size="small" /> : <Feather name="save" size={15} color="#061007" />}
+                <Text style={styles.saveButtonText}>{saving ? 'Salvando' : 'Salvar e liberar'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
       </LinearGradient>
 
       {errorMessage ? (
@@ -813,6 +1034,14 @@ export function NutritionBuilder({
           <Feather name="alert-circle" size={15} color="#FCA5A5" />
           <Text style={styles.errorText}>{errorMessage}</Text>
         </View>
+      ) : null}
+
+      {feedback ? (
+        <Pressable onPress={() => setFeedback(null)} style={styles.feedbackBox}>
+          <Feather name="check-circle" size={15} color="#9CF02E" />
+          <Text style={styles.feedbackText}>{feedback}</Text>
+          <Feather name="x" size={13} color="rgba(220, 244, 200, 0.62)" />
+        </Pressable>
       ) : null}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabBar}>
@@ -1169,6 +1398,40 @@ export function NutritionBuilder({
             onToggle={() => toggleSection('meals')}
             description="Monte a dieta por dia, com alimentos e totais comparados à fase atual."
           >
+            {canEdit ? (
+              <View style={styles.quickStartBar}>
+                <View style={styles.quickStartIcon}>
+                  <MaterialCommunityIcons name="lightning-bolt" size={20} color="#061007" />
+                </View>
+                <View style={styles.quickStartCopy}>
+                  <Text style={styles.quickStartTitle}>Montagem rápida</Text>
+                  <Text style={styles.quickStartText}>Crie as refeições principais ou repita este cardápio nos dias vazios.</Text>
+                </View>
+                <View style={styles.quickStartActions}>
+                  <Pressable
+                    onPress={createStandardDay}
+                    disabled={!canInteract}
+                    style={({ pressed }) => [styles.primaryAction, !canInteract && styles.disabledButton, pressed && styles.pressed]}
+                  >
+                    <Feather name="plus" size={15} color="#061007" />
+                    <Text style={styles.primaryActionText}>Criar dia padrão</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={repeatDayInEmptyDays}
+                    disabled={!canInteract || !selectedMeals.length}
+                    style={({ pressed }) => [
+                      styles.outlineAction,
+                      (!canInteract || !selectedMeals.length) && styles.disabledButton,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Feather name="copy" size={15} color="#9CF02E" />
+                    <Text style={styles.outlineActionText}>Repetir nos dias vazios</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayBar}>
               {nutritionWeekdayOrder.map((weekday) => (
                 <Chip
@@ -1180,13 +1443,32 @@ export function NutritionBuilder({
               ))}
             </ScrollView>
 
+            {canEdit ? (
+              <View style={styles.quickMealBlock}>
+                <Text style={styles.subLabel}>Adicionar refeição pronta</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickMealPresets}>
+                  {quickMealPresets.map((mealName) => (
+                    <Pressable
+                      key={mealName}
+                      onPress={() => addMealWithName(mealName)}
+                      disabled={!canInteract}
+                      style={({ pressed }) => [styles.quickMealPreset, !canInteract && styles.disabledButton, pressed && styles.pressed]}
+                    >
+                      <Feather name="plus" size={13} color="#9CF02E" />
+                      <Text style={styles.quickMealPresetText}>{mealName}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
+
             {activePhase ? (
               <View style={styles.targetPanel}>
                 <View style={styles.targetHeader}>
                   <View>
                     <Text style={styles.targetTitle}>Total diário vs meta</Text>
                     <Text style={styles.targetText}>
-                      {formatKcal(dayTotals.calories)} de {formatKcal(activePhase.calories)} · {selectedMeals.length} refeições
+                      {formatKcal(dayTotals.calories)} de {formatKcal(activePhase.calories)} · {mealCountLabel(selectedMeals.length)}
                     </Text>
                   </View>
                   <View style={styles.targetCircle}>
@@ -1244,7 +1526,7 @@ export function NutritionBuilder({
                         <View style={styles.mealCopy}>
                           <Text style={styles.mealTitle}>{meal.name}</Text>
                           <Text style={styles.mealText}>
-                            {formatKcal(mealTotals.calories)} · {formatMacro(mealTotals.protein)} prot · {meal.foods.length} alimentos
+                            {formatKcal(mealTotals.calories)} · {formatMacro(mealTotals.protein)} prot · {foodCountLabel(meal.foods.length)}
                           </Text>
                         </View>
                         <Feather name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color="#9CF02E" />
@@ -1256,6 +1538,7 @@ export function NutritionBuilder({
                             label="Nome da refeição"
                             value={meal.name}
                             editable={canInteract}
+                            compact
                             onChangeText={(value) => updateMeal(meal.id, { name: value })}
                           />
                           <TextField
@@ -1263,6 +1546,7 @@ export function NutritionBuilder({
                             value={meal.notes}
                             placeholder="Ex.: trocar arroz por batata mantendo macros."
                             multiline
+                            compact
                             editable={canInteract}
                             onChangeText={(value) => updateMeal(meal.id, { notes: value })}
                           />
@@ -1297,14 +1581,19 @@ export function NutritionBuilder({
                                     const query = (librarySearchByMeal[meal.id] ?? '').trim().toLowerCase();
                                     return item.active && (!query || item.name.toLowerCase().includes(query));
                                   })
-                                  .slice(0, 12)
+                                  .slice(0, 6)
                                   .map((item) => (
                                     <Pressable
                                       key={item.id}
                                       onPress={() => addFoodFromLibrary(meal.id, item)}
                                       style={({ pressed }) => [styles.librarySuggestionCard, pressed && styles.pressed]}
                                     >
-                                      <Text style={styles.librarySuggestionTitle}>{item.name}</Text>
+                                      <View style={styles.librarySuggestionTop}>
+                                        <Text style={styles.librarySuggestionTitle}>{item.name}</Text>
+                                        <View style={styles.librarySuggestionAdd}>
+                                          <Feather name="plus" size={12} color="#061007" />
+                                        </View>
+                                      </View>
                                       <Text style={styles.librarySuggestionText}>
                                         {nutritionFoodCategoryLabels[item.category]} · {librarySourceLabels[item.source ?? 'manual']}
                                       </Text>
@@ -1538,7 +1827,7 @@ export function NutritionBuilder({
                     <Text style={styles.libraryHistoryMeta}>{librarySourceLabels[item.source ?? 'manual']}</Text>
                   </View>
                   <View style={styles.libraryItemActions}>
-                    <Pressable onPress={() => setLibraryDraft(item)} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                    <Pressable onPress={() => setLibraryDraft(cloneLibraryItem(item))} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
                       <Feather name="edit-2" size={14} color="#9CF02E" />
                     </Pressable>
                     <Pressable onPress={() => removeLibraryItem(item.id)} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
@@ -1692,6 +1981,67 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '900',
   },
+  saveBar: {
+    width: '100%',
+    marginTop: 12,
+    gap: 12,
+    padding: 12,
+    borderRadius: 20,
+    backgroundColor: 'rgba(2, 8, 3, 0.56)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.16)',
+  },
+  saveStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  saveStatusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 999,
+    backgroundColor: '#9CF02E',
+  },
+  saveStatusDotPending: {
+    backgroundColor: '#FBBF24',
+  },
+  saveStatusCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  saveStatusTitle: {
+    color: '#F4FFE8',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  saveStatusText: {
+    color: 'rgba(220, 244, 200, 0.64)',
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  saveActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  discardButton: {
+    minHeight: 42,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.2)',
+    backgroundColor: 'rgba(156, 240, 46, 0.05)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  discardButtonText: {
+    color: '#9CF02E',
+    fontSize: 12,
+    fontWeight: '900',
+  },
   heroStats: {
     width: '100%',
     marginTop: 18,
@@ -1758,6 +2108,22 @@ const styles = StyleSheet.create({
     flex: 1,
     color: '#FCA5A5',
     fontSize: 13,
+    fontWeight: '700',
+  },
+  feedbackBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    padding: 12,
+    borderRadius: 18,
+    backgroundColor: 'rgba(156, 240, 46, 0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.18)',
+  },
+  feedbackText: {
+    flex: 1,
+    color: '#DCF4C8',
+    fontSize: 12,
     fontWeight: '700',
   },
   tabBar: {
@@ -1836,8 +2202,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(156, 240, 46, 0.08)',
   },
   sectionBody: {
-    marginTop: 16,
-    gap: 14,
+    marginTop: 14,
+    gap: 12,
   },
   chipWrap: {
     flexDirection: 'row',
@@ -1882,6 +2248,9 @@ const styles = StyleSheet.create({
     flexBasis: 145,
     gap: 7,
   },
+  fieldWrapCompact: {
+    gap: 5,
+  },
   fieldLabel: {
     color: '#F4FFE8',
     fontSize: 12,
@@ -1899,9 +2268,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  inputCompact: {
+    minHeight: 42,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 13,
+    fontSize: 13,
+  },
   multilineInput: {
     minHeight: 88,
     textAlignVertical: 'top',
+  },
+  multilineInputCompact: {
+    minHeight: 72,
   },
   disabledInput: {
     opacity: 0.58,
@@ -2255,6 +2634,69 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 1,
   },
+  quickStartBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 20,
+    backgroundColor: 'rgba(156, 240, 46, 0.055)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.14)',
+  },
+  quickStartIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#9CF02E',
+  },
+  quickStartCopy: {
+    flex: 1,
+    minWidth: 190,
+    gap: 3,
+  },
+  quickStartTitle: {
+    color: '#F4FFE8',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  quickStartText: {
+    color: 'rgba(220, 244, 200, 0.62)',
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  quickStartActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  quickMealBlock: {
+    gap: 8,
+  },
+  quickMealPresets: {
+    gap: 8,
+    paddingRight: 4,
+  },
+  quickMealPreset: {
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.18)',
+    backgroundColor: 'rgba(156, 240, 46, 0.06)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  quickMealPresetText: {
+    color: '#DCF4C8',
+    fontSize: 11,
+    fontWeight: '900',
+  },
   targetPanel: {
     borderRadius: 22,
     padding: 14,
@@ -2347,7 +2789,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   mealList: {
-    gap: 12,
+    gap: 10,
   },
   mealCard: {
     borderRadius: 22,
@@ -2357,10 +2799,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   mealHeader: {
-    padding: 13,
+    padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   mealMark: {
     width: 38,
@@ -2384,17 +2826,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   mealBody: {
-    gap: 12,
-    padding: 13,
+    gap: 10,
+    padding: 12,
     paddingTop: 0,
   },
   foodLine: {
     borderRadius: 17,
-    padding: 11,
+    padding: 10,
     backgroundColor: 'rgba(3, 8, 3, 0.72)',
     borderWidth: 1,
     borderColor: 'rgba(156, 240, 46, 0.1)',
-    gap: 10,
+    gap: 8,
   },
   foodLineHeader: {
     flexDirection: 'row',
@@ -2403,9 +2845,9 @@ const styles = StyleSheet.create({
   },
   foodNameInput: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 38,
     borderRadius: 13,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     backgroundColor: 'rgba(16, 23, 16, 0.9)',
     borderWidth: 1,
     borderColor: 'rgba(156, 240, 46, 0.12)',
@@ -2426,13 +2868,13 @@ const styles = StyleSheet.create({
   foodFields: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 7,
   },
   smallInputWrap: {
     flexGrow: 1,
-    flexBasis: 72,
-    minWidth: 72,
-    gap: 5,
+    flexBasis: 68,
+    minWidth: 68,
+    gap: 4,
   },
   smallInputLabel: {
     color: 'rgba(220, 244, 200, 0.58)',
@@ -2441,9 +2883,9 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   smallInput: {
-    minHeight: 39,
+    minHeight: 36,
     borderRadius: 12,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     borderWidth: 1,
     borderColor: 'rgba(156, 240, 46, 0.12)',
     backgroundColor: 'rgba(16, 23, 16, 0.86)',
@@ -2452,9 +2894,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   foodComposer: {
-    gap: 10,
-    padding: 12,
-    borderRadius: 18,
+    gap: 8,
+    padding: 10,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: 'rgba(156, 240, 46, 0.12)',
     backgroundColor: 'rgba(156, 240, 46, 0.04)',
@@ -2462,7 +2904,7 @@ const styles = StyleSheet.create({
   mealActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: 8,
   },
   foodMetaText: {
     marginTop: 4,
@@ -2473,18 +2915,32 @@ const styles = StyleSheet.create({
   librarySuggestionGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 10,
+    gap: 7,
+    marginBottom: 6,
   },
   librarySuggestionCard: {
-    minWidth: 120,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 14,
+    minWidth: 112,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 13,
     backgroundColor: 'rgba(255, 255, 255, 0.03)',
     borderWidth: 1,
     borderColor: 'rgba(156, 240, 46, 0.12)',
-    gap: 4,
+    gap: 3,
+  },
+  librarySuggestionTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  librarySuggestionAdd: {
+    width: 22,
+    height: 22,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#9CF02E',
   },
   librarySuggestionTitle: {
     color: '#F2FFE8',
@@ -2746,5 +3202,6 @@ const styles = StyleSheet.create({
     opacity: 0.55,
   },
 });
+
 
 

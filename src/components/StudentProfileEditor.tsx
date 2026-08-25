@@ -709,7 +709,7 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   coverPreviewShade: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0, 0, 0, 0.16)',
   },
   coverPreviewPlaceholder: {

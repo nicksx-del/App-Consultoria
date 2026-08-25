@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   type DimensionValue,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -74,14 +76,22 @@ type AddExerciseState = {
   primaryMuscle: MuscleGroup;
 };
 
+type QuickExerciseSuggestion = {
+  name: string;
+  sets: string;
+  reps: string;
+  helper: string;
+  primaryMuscle: MuscleGroup;
+};
+
 type BuilderTab = 'workout' | 'cardio' | 'templates' | 'history';
 type AccordionKey = 'workout' | 'templates' | 'progress' | 'history' | 'cardio' | 'weekly';
 
 const builderTabs: Array<{ id: BuilderTab; label: string; icon: IconName }> = [
-  { id: 'workout', label: 'Treino', icon: 'dumbbell' },
-  { id: 'cardio', label: 'Cardio', icon: 'run-fast' },
+  { id: 'workout', label: 'Treinos', icon: 'dumbbell' },
+  { id: 'cardio', label: 'Agenda', icon: 'calendar-week' },
   { id: 'templates', label: 'Modelos', icon: 'clipboard-list-outline' },
-  { id: 'history', label: 'Histórico', icon: 'chart-timeline-variant' },
+  { id: 'history', label: 'Análise', icon: 'chart-timeline-variant' },
 ];
 
 const difficultyLabels: Record<WorkoutExercise['difficulty'], string> = {
@@ -100,6 +110,50 @@ const setTypeOptions: Array<{ id: WorkoutSetType; label: string; helper: string;
   { id: 'dropset', label: 'Drop-set', helper: 'Reduz carga', icon: 'arrow-down-bold-circle-outline' },
   { id: 'failure', label: 'Falha', helper: 'Falha tecnica', icon: 'alert-octagon-outline' },
 ];
+
+const quickExerciseSuggestions: Record<MuscleGroup, QuickExerciseSuggestion[]> = {
+  chest: [
+    { name: 'Supino reto', sets: '4', reps: '6-8', helper: 'Forca e base', primaryMuscle: 'chest' },
+    { name: 'Supino inclinado', sets: '3', reps: '8-10', helper: 'Parte superior', primaryMuscle: 'chest' },
+  ],
+  back: [
+    { name: 'Puxada frente', sets: '4', reps: '8-10', helper: 'Vertical e dorsal', primaryMuscle: 'back' },
+    { name: 'Remada baixa', sets: '3', reps: '10-12', helper: 'Espessura de costas', primaryMuscle: 'back' },
+  ],
+  shoulders: [
+    { name: 'Desenvolvimento', sets: '3', reps: '8-10', helper: 'Press principal', primaryMuscle: 'shoulders' },
+    { name: 'Elevacao lateral', sets: '3', reps: '12-15', helper: 'Deltoide lateral', primaryMuscle: 'shoulders' },
+  ],
+  biceps: [
+    { name: 'Rosca direta', sets: '3', reps: '10-12', helper: 'Base para biceps', primaryMuscle: 'biceps' },
+    { name: 'Rosca alternada', sets: '3', reps: '10-12', helper: 'Controle unilateral', primaryMuscle: 'biceps' },
+  ],
+  triceps: [
+    { name: 'Triceps corda', sets: '3', reps: '12-15', helper: 'Isolador no pulley', primaryMuscle: 'triceps' },
+    { name: 'Triceps testa', sets: '3', reps: '10-12', helper: 'Alongamento forte', primaryMuscle: 'triceps' },
+  ],
+  quads: [
+    { name: 'Agachamento livre', sets: '4', reps: '6-8', helper: 'Movimento base', primaryMuscle: 'quads' },
+    { name: 'Leg press 45', sets: '4', reps: '10-12', helper: 'Volume controlado', primaryMuscle: 'quads' },
+  ],
+  hamstrings: [
+    { name: 'Stiff', sets: '4', reps: '8-10', helper: 'Posterior e gluteos', primaryMuscle: 'hamstrings' },
+    { name: 'Mesa flexora', sets: '3', reps: '10-12', helper: 'Isolador posterior', primaryMuscle: 'hamstrings' },
+  ],
+  glutes: [
+    { name: 'Hip thrust', sets: '4', reps: '8-12', helper: 'Foco em gluteos', primaryMuscle: 'glutes' },
+    { name: 'Bulgarian split squat', sets: '3', reps: '8-10', helper: 'Unilateral forte', primaryMuscle: 'glutes' },
+  ],
+  calves: [
+    { name: 'Panturrilha em pe', sets: '4', reps: '12-15', helper: 'Amplitude completa', primaryMuscle: 'calves' },
+    { name: 'Panturrilha sentado', sets: '4', reps: '12-15', helper: 'Vastus e estabilidade', primaryMuscle: 'calves' },
+  ],
+  abs: [
+    { name: 'Prancha', sets: '3', reps: '30-45s', helper: 'Controle de core', primaryMuscle: 'abs' },
+    { name: 'Abdominal na polia', sets: '3', reps: '12-15', helper: 'Carga progressiva', primaryMuscle: 'abs' },
+  ],
+};
+
 const addExerciseInitialState: AddExerciseState = {
   name: '',
   sets: '3',
@@ -153,6 +207,33 @@ function Section({ eyebrow, title, description, icon, visible = true, expanded =
       )}
       {expanded ? children : null}
     </View>
+  );
+}
+
+function QuickSuggestionCard({
+  suggestion,
+  onPress,
+}: {
+  suggestion: QuickExerciseSuggestion;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.quickSuggestionCard, pressed && styles.pressed]}>
+      <View style={styles.quickSuggestionHeader}>
+        <Text style={styles.quickSuggestionTitle}>{suggestion.name}</Text>
+        <View style={styles.quickSuggestionPill}>
+          <Text style={styles.quickSuggestionPillText}>{suggestion.reps}</Text>
+        </View>
+      </View>
+      <Text style={styles.quickSuggestionText}>{suggestion.helper}</Text>
+      <Text style={styles.quickSuggestionMeta}>
+        {suggestion.sets} séries · {muscleLabels[suggestion.primaryMuscle]}
+      </Text>
+      <View style={styles.quickSuggestionAction}>
+        <Feather name="plus" size={12} color="#061007" />
+        <Text style={styles.quickSuggestionActionText}>Adicionar agora</Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -298,12 +379,56 @@ function cloneExercise(exerciseItem: WorkoutExercise) {
   return {
     ...exerciseItem,
     id: createUiId('exercise'),
-    name: `${exerciseItem.name} copia`,
+    name: `${exerciseItem.name} cópia`,
     sets: exerciseItem.sets.map((setItem) => ({
       ...setItem,
       id: createUiId('set'),
     })),
   };
+}
+
+function cloneWorkoutDayForDraft(workoutDay: WorkoutDay) {
+  return {
+    ...workoutDay,
+    id: createUiId('day'),
+    name: `${workoutDay.name} cópia`,
+    exercises: workoutDay.exercises.map((exerciseItem) => ({
+      ...exerciseItem,
+      id: createUiId('exercise'),
+      sets: exerciseItem.sets.map((setItem) => ({
+        ...setItem,
+        id: createUiId('set'),
+      })),
+    })),
+  };
+}
+
+function getPlanValidationMessage(plan: StudentTrainingPlan) {
+  if (!plan.workoutDays.length) {
+    return 'Adicione pelo menos um dia de treino.';
+  }
+
+  for (const [dayIndex, dayItem] of plan.workoutDays.entries()) {
+    if (!dayItem.name.trim()) {
+      return `Informe o nome do treino ${dayIndex + 1}.`;
+    }
+
+    if (!dayItem.exercises.length) {
+      return `Adicione pelo menos um exercício em "${dayItem.name}".`;
+    }
+
+    for (const exerciseItem of dayItem.exercises) {
+      if (!exerciseItem.name.trim()) {
+        return `Informe o nome de todos os exercícios em "${dayItem.name}".`;
+      }
+
+      if (!exerciseItem.sets.length || exerciseItem.sets.some((setItem) => !setItem.reps.trim())) {
+        return `Informe séries e repetições para "${exerciseItem.name}".`;
+      }
+    }
+  }
+
+  return null;
 }
 
 function createScheduleFromTemplate(templateItem: TrainingTemplate, dayIdMap: Map<string, string>) {
@@ -369,6 +494,9 @@ export function TrainingBuilder({
     : null;
   const canInteract = canEdit && !saving;
   const activeDayRepRange = activeDay?.exercises[0]?.sets[0]?.reps ?? pendingRepRange;
+  const suggestedExercises = quickExerciseSuggestions[newExercise.primaryMuscle] ?? quickExerciseSuggestions.chest;
+  const hasUnsavedChanges = Boolean(draft) && (!plan?.id || JSON.stringify(draft) !== JSON.stringify(plan));
+  const validationMessage = draft ? getPlanValidationMessage(draft) : null;
 
   const toggleSection = (section: AccordionKey) => {
     setOpenSections((current) => ({
@@ -475,7 +603,7 @@ export function TrainingBuilder({
     setSubstitutionTarget(null);
     setNewExercise((current) => ({ ...current, reps: pendingRepRange }));
     setAddExerciseOpen(true);
-    setFeedback('Treino do zero criado no rascunho. Adicione os exercícios e salve quando finalizar.');
+    setFeedback('Treino do zero criado. Agora escolha um exercício para começar.');
   };
 
   const handleAddWorkoutDay = () => {
@@ -489,7 +617,26 @@ export function TrainingBuilder({
       workoutDays: [...current.workoutDays, nextDay],
     }));
     setActiveDayId(nextDay.id);
-    setFeedback('Novo dia de treino criado.');
+    setAddExerciseOpen(true);
+    setNewExercise((current) => ({ ...current, reps: pendingRepRange }));
+    setFeedback('Novo dia criado. Agora adicione o primeiro exercício.');
+  };
+
+  const handleDuplicateWorkoutDay = () => {
+    if (!canInteract || !activeDay) {
+      return;
+    }
+
+    const nextDay = cloneWorkoutDayForDraft(activeDay);
+    updateDraft((current) => ({
+      ...current,
+      workoutDays: [...current.workoutDays, nextDay],
+    }));
+    setActiveDayId(nextDay.id);
+    setEditingExerciseId(null);
+    setExpandedExerciseId(null);
+    setSubstitutionTarget(null);
+    setFeedback(`Treino "${activeDay.name}" duplicado. Ajuste o nome e os detalhes necessários.`);
   };
 
   const handleDeleteWorkoutDay = (dayId: string) => {
@@ -552,6 +699,27 @@ export function TrainingBuilder({
     setFeedback(`Base "${baseDay.name}" carregada para este dia.`);
   };
 
+  const handleQuickAddExercise = (suggestion: QuickExerciseSuggestion) => {
+    if (!canInteract || !activeDay) {
+      return;
+    }
+
+    const nextExercise = createExerciseFromForm(
+      suggestion.name,
+      Number(suggestion.sets),
+      suggestion.reps,
+      suggestion.primaryMuscle,
+    );
+
+    updateWorkoutDay(activeDay.id, (dayItem) => ({
+      ...dayItem,
+      exercises: [...dayItem.exercises, nextExercise],
+    }));
+    setPendingRepRange(suggestion.reps);
+    setExpandedExerciseId(nextExercise.id);
+    setFeedback(`${suggestion.name} adicionado com ${suggestion.sets} séries de ${suggestion.reps}.`);
+  };
+
   const handleAddExercise = () => {
     if (!canInteract || !activeDay) {
       return;
@@ -574,12 +742,16 @@ export function TrainingBuilder({
       ...dayItem,
       exercises: [...dayItem.exercises, nextExercise],
     }));
-    setNewExercise(addExerciseInitialState);
+    setNewExercise((current) => ({
+      ...addExerciseInitialState,
+      primaryMuscle: current.primaryMuscle,
+      reps: nextExercise.sets[0]?.reps ?? current.reps,
+    }));
     setPendingRepRange(nextExercise.sets[0]?.reps ?? activeDayRepRange);
     setAddExerciseOpen(false);
     setEditingExerciseId(nextExercise.id);
     setExpandedExerciseId(nextExercise.id);
-    setFeedback('Exercício adicionado ao treino.');
+    setFeedback('Exercício adicionado. Toque nele para revisar os detalhes.');
   };
 
   const handleDeleteExercise = (dayId: string, exerciseId: string) => {
@@ -667,8 +839,48 @@ export function TrainingBuilder({
       return;
     }
 
+    if (validationMessage) {
+      setFeedback(validationMessage);
+      return;
+    }
+
     await onSave(draft);
     setFeedback('Plano salvo com sucesso.');
+  };
+
+  const handleDiscardChanges = () => {
+    if (!plan || !hasUnsavedChanges || saving) {
+      return;
+    }
+
+    const discardChanges = () => {
+      setDraft(plan);
+      setActiveDayId(plan.workoutDays[0]?.id ?? null);
+      setEditingExerciseId(null);
+      setExpandedExerciseId(null);
+      setSubstitutionTarget(null);
+      setFeedback('Alterações descartadas.');
+    };
+
+    if (Platform.OS === 'web') {
+      if (globalThis.confirm('Descartar alterações? O treino voltará para a última versão salva.')) {
+        discardChanges();
+      }
+      return;
+    }
+
+    Alert.alert(
+      'Descartar alterações?',
+      'O treino voltará para a última versão salva.',
+      [
+        { text: 'Continuar editando', style: 'cancel' },
+        {
+          text: 'Descartar',
+          style: 'destructive',
+          onPress: discardChanges,
+        },
+      ],
+    );
   };
 
   if (loading) {
@@ -705,7 +917,7 @@ export function TrainingBuilder({
           <View style={styles.heroCopy}>
             <Text style={styles.kicker}>Plano de treino</Text>
             <Text style={styles.heroTitle}>Plano de {studentName}</Text>
-            <Text style={styles.heroText}>Dias, volume, cardio, cargas, RIR e substituições em um único fluxo.</Text>
+            <Text style={styles.heroText}>Monte a ficha, organize a semana e libere tudo para o aluno.</Text>
           </View>
         </View>
 
@@ -726,13 +938,36 @@ export function TrainingBuilder({
           </View>
         </View>
 
-        <PrimaryButton
-          icon="save"
-          label={saving ? 'Salvando...' : 'Salvar plano'}
-          onPress={handleSave}
-          loading={saving}
-          disabled={!canEdit || saving}
-        />
+        {canEdit ? (
+          <View style={styles.saveBar}>
+            <View style={styles.saveStatus}>
+              <View style={[styles.saveStatusDot, hasUnsavedChanges && styles.saveStatusDotPending]} />
+              <View style={styles.saveStatusCopy}>
+                <Text style={styles.saveStatusTitle}>
+                  {hasUnsavedChanges ? 'Alterações pendentes' : 'Plano atualizado'}
+                </Text>
+                <Text style={styles.saveStatusText}>
+                  {validationMessage ?? (hasUnsavedChanges ? 'Revise e salve para liberar ao aluno.' : 'Tudo salvo para o aluno.')}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.saveActions}>
+              <GhostButton
+                icon="rotate-ccw"
+                label="Descartar"
+                onPress={handleDiscardChanges}
+                disabled={!hasUnsavedChanges || saving || !plan?.id}
+              />
+              <PrimaryButton
+                icon="save"
+                label={saving ? 'Salvando...' : 'Salvar e liberar'}
+                onPress={handleSave}
+                loading={saving}
+                disabled={saving || !hasUnsavedChanges}
+              />
+            </View>
+          </View>
+        ) : null}
       </LinearGradient>
 
       {!canEdit ? (
@@ -1010,7 +1245,7 @@ export function TrainingBuilder({
         visible={activeBuilderTab === 'cardio'}
         expanded={openSections.weekly}
         onToggle={() => toggleSection('weekly')}
-        description="A parte de baixo do Fialho muda abas; aqui a semana já conversa com os dias de treino."
+        description="Distribua treino, cardio e descanso para o aluno visualizar a semana completa."
       >
         <View style={styles.weekList}>
           {weekdayOrder.map((weekday) => {
@@ -1050,13 +1285,40 @@ export function TrainingBuilder({
 
       <Section
         eyebrow="Ficha de musculação"
-        title="Estrutura dos dias"
+        title="Treinos da semana"
         icon="dumbbell"
         visible={activeBuilderTab === 'workout'}
         expanded={openSections.workout}
         onToggle={() => toggleSection('workout')}
-        description="Editor inspirado no painel do aluno: abas de treino, salvar base, carregar base e edição avançada."
+        description="Escolha um dia, organize os exercícios e salve quando estiver pronto."
       >
+        <View style={styles.quickStartBar}>
+          <View style={styles.quickStartIcon}>
+            <MaterialCommunityIcons name="lightning-bolt" size={20} color="#061007" />
+          </View>
+          <View style={styles.quickStartCopy}>
+            <Text style={styles.quickStartTitle}>Montagem rápida</Text>
+            <Text style={styles.quickStartText}>Use um modelo pronto ou adicione um exercício ao dia selecionado.</Text>
+          </View>
+          <View style={styles.quickStartActions}>
+            <GhostButton
+              icon="layers"
+              label="Usar modelo"
+              onPress={() => setActiveBuilderTab('templates')}
+              disabled={!canInteract}
+            />
+            <PrimaryButton
+              icon="plus"
+              label="Novo exercício"
+              onPress={() => {
+                setNewExercise((current) => ({ ...current, reps: activeDayRepRange }));
+                setAddExerciseOpen(true);
+              }}
+              disabled={!canInteract || !activeDay}
+            />
+          </View>
+        </View>
+
         <View style={styles.dayTabsHeader}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayTabs}>
             {draft.workoutDays.map((dayItem) => (
@@ -1125,6 +1387,7 @@ export function TrainingBuilder({
               </View>
 
               <View style={styles.dayActions}>
+                <GhostButton icon="copy" label="Duplicar dia" onPress={handleDuplicateWorkoutDay} disabled={!canInteract} />
                 <GhostButton icon="archive" label="Salvar base" onPress={handleSaveBase} disabled={!canInteract} />
                 <GhostButton
                   icon="upload-cloud"
@@ -1160,7 +1423,29 @@ export function TrainingBuilder({
               </View>
             </View>
 
-            <View style={styles.exerciseList}>
+            {activeDay.exercises.length === 0 ? (
+              <View style={styles.emptyExerciseState}>
+                <View style={styles.emptyExerciseIcon}>
+                  <MaterialCommunityIcons name="dumbbell" size={22} color="#061007" />
+                </View>
+                <View style={styles.emptyExerciseCopy}>
+                  <Text style={styles.emptyExerciseTitle}>Esse dia ainda esta vazio</Text>
+                  <Text style={styles.emptyExerciseText}>
+                    Toque em uma sugestão pronta abaixo ou abra o formulário para criar o primeiro exercício.
+                  </Text>
+                </View>
+                <PrimaryButton
+                  icon="plus"
+                  label="Adicionar primeiro exercício"
+                  onPress={() => {
+                    setNewExercise((current) => ({ ...current, reps: activeDayRepRange }));
+                    setAddExerciseOpen(true);
+                  }}
+                  disabled={!canInteract}
+                />
+              </View>
+            ) : (
+              <View style={styles.exerciseList}>
               {activeDay.exercises.map((exerciseItem, exerciseIndex) => {
                 const editing = editingExerciseId === exerciseItem.id;
                 const expanded = expandedExerciseId === exerciseItem.id || editing;
@@ -1171,8 +1456,8 @@ export function TrainingBuilder({
                       onPress={() => setExpandedExerciseId(expanded ? null : exerciseItem.id)}
                       style={({ pressed }) => [styles.exerciseHeader, pressed && styles.pressed]}
                     >
-                      <View style={styles.exerciseDrag}>
-                        <MaterialCommunityIcons name="drag" size={20} color="rgba(220, 244, 200, 0.45)" />
+                      <View style={styles.exerciseIndexBadge}>
+                        <Text style={styles.exerciseIndexText}>{String(exerciseIndex + 1).padStart(2, '0')}</Text>
                       </View>
                       <View style={styles.exerciseCopy}>
                         <Text style={styles.exerciseName}>{exerciseItem.name}</Text>
@@ -1181,7 +1466,12 @@ export function TrainingBuilder({
                           {muscleLabels[exerciseItem.primaryMuscle]} · {difficultyLabels[exerciseItem.difficulty]}
                         </Text>
                       </View>
-                      <Feather name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color="#9CF02E" />
+                      <View style={styles.exerciseHeaderMeta}>
+                        <View style={styles.compactExerciseBadge}>
+                          <Text style={styles.compactExerciseBadgeText}>{exerciseItem.sets.length} séries</Text>
+                        </View>
+                        <Feather name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color="#9CF02E" />
+                      </View>
                     </Pressable>
 
                     {expanded ? (
@@ -1242,6 +1532,7 @@ export function TrainingBuilder({
                           value={exerciseItem.name}
                           placeholder="Supino reto"
                           editable={canInteract}
+                          compact
                           onChangeText={(value) =>
                             updateExercise(activeDay.id, exerciseItem.id, (currentExercise) => ({
                               ...currentExercise,
@@ -1482,21 +1773,12 @@ export function TrainingBuilder({
                       </View>
                     ) : null}
                     </>
-                    ) : (
-                      <Pressable
-                        onPress={() => setExpandedExerciseId(exerciseItem.id)}
-                        style={({ pressed }) => [styles.compactExerciseFooter, pressed && styles.pressed]}
-                      >
-                        <Text style={styles.compactExerciseText}>Toque para abrir ações, séries e substituições</Text>
-                        <View style={styles.compactExerciseBadge}>
-                          <Text style={styles.compactExerciseBadgeText}>{exerciseItem.sets.length} séries</Text>
-                        </View>
-                      </Pressable>
-                    )}
+                    ) : null}
                   </View>
                 );
               })}
-            </View>
+              </View>
+            )}
 
             {substitutionExercise && substitutionTarget ? (
               <View style={styles.substitutionPanel}>
@@ -1545,7 +1827,27 @@ export function TrainingBuilder({
 
             {addExerciseOpen ? (
               <View style={styles.addExerciseBox}>
-                <Text style={styles.addExerciseTitle}>Adicionar exercício</Text>
+                <View style={styles.addExerciseHeader}>
+                  <View style={styles.addExerciseHeaderCopy}>
+                    <Text style={styles.addExerciseTitle}>Adicionar exercício</Text>
+                    <Text style={styles.addExerciseSubtitle}>
+                      Selecione uma sugestão pronta e ajuste só o que for necessário.
+                    </Text>
+                  </View>
+                  <View style={styles.addExerciseBadge}>
+                    <Text style={styles.addExerciseBadgeText}>{muscleLabels[newExercise.primaryMuscle]}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.quickSuggestionGrid}>
+                  {suggestedExercises.map((suggestion) => (
+                    <QuickSuggestionCard
+                      key={suggestion.name}
+                      suggestion={suggestion}
+                      onPress={() => handleQuickAddExercise(suggestion)}
+                    />
+                  ))}
+                </View>
                 <View style={styles.twoColumns}>
                   <TextField
                     label="Nome"
@@ -1584,6 +1886,13 @@ export function TrainingBuilder({
                       />
                     ))}
                   </View>
+                </View>
+
+                <View style={styles.addExerciseHint}>
+                  <Feather name="info" size={13} color="#9CF02E" />
+                  <Text style={styles.addExerciseHintText}>
+                    Dica: escolha a sugestão mais parecida e depois ajuste o volume, a intensidade e a execução.
+                  </Text>
                 </View>
 
                 <View style={styles.formActions}>
@@ -1631,6 +1940,49 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(156, 240, 46, 0.18)',
     boxShadow: '0 22px 60px rgba(0, 0, 0, 0.44)',
+  },
+  saveBar: {
+    gap: 12,
+    padding: 12,
+    borderRadius: 20,
+    backgroundColor: 'rgba(2, 8, 3, 0.56)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.16)',
+  },
+  saveStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  saveStatusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 999,
+    backgroundColor: '#9CF02E',
+  },
+  saveStatusDotPending: {
+    backgroundColor: '#FBBF24',
+  },
+  saveStatusCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  saveStatusTitle: {
+    color: '#F3F7EF',
+    fontSize: 12,
+    fontFamily: 'Sora_800ExtraBold',
+  },
+  saveStatusText: {
+    color: 'rgba(222, 236, 214, 0.64)',
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: 'Sora_400Regular',
+  },
+  saveActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
   },
   heroTop: {
     flexDirection: 'row',
@@ -1768,6 +2120,93 @@ const styles = StyleSheet.create({
   },
   builderTabTextActive: {
     color: '#061007',
+  },
+  quickStartBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 20,
+    backgroundColor: 'rgba(156, 240, 46, 0.055)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.14)',
+  },
+  quickStartIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#9CF02E',
+  },
+  quickStartCopy: {
+    flex: 1,
+    minWidth: 190,
+    gap: 3,
+  },
+  quickStartTitle: {
+    color: '#F3F7EF',
+    fontSize: 13,
+    fontFamily: 'Sora_800ExtraBold',
+  },
+  quickStartText: {
+    color: 'rgba(222, 236, 214, 0.62)',
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: 'Sora_400Regular',
+  },
+  quickStartActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  workflowPanel: {
+    gap: 10,
+    padding: 12,
+    borderRadius: 22,
+    backgroundColor: 'rgba(156, 240, 46, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.12)',
+  },
+  workflowStep: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 11,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  workflowStepNumber: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#9CF02E',
+  },
+  workflowStepNumberText: {
+    color: '#061007',
+    fontSize: 10,
+    fontFamily: 'Sora_800ExtraBold',
+  },
+  workflowStepCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  workflowStepTitle: {
+    color: '#F3F7EF',
+    fontSize: 12,
+    fontFamily: 'Sora_800ExtraBold',
+  },
+  workflowStepText: {
+    color: 'rgba(222, 236, 214, 0.62)',
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: 'Sora_400Regular',
   },
   customWorkoutCard: {
     minHeight: 92,
@@ -2075,17 +2514,17 @@ const styles = StyleSheet.create({
   },
   setTypeOption: {
     flexGrow: 1,
-    flexBasis: 126,
-    minHeight: 44,
-    borderRadius: 15,
+    flexBasis: 118,
+    minHeight: 40,
+    borderRadius: 13,
     borderWidth: 1,
     borderColor: 'rgba(156, 240, 46, 0.16)',
     backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    paddingHorizontal: 9,
-    paddingVertical: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 6,
   },
   setTypeOptionActive: {
     backgroundColor: '#9CF02E',
@@ -2097,7 +2536,7 @@ const styles = StyleSheet.create({
   },
   setTypeOptionLabel: {
     color: '#F3F7EF',
-    fontSize: 10,
+    fontSize: 9,
     fontFamily: 'Sora_800ExtraBold',
   },
   setTypeOptionLabelActive: {
@@ -2105,7 +2544,7 @@ const styles = StyleSheet.create({
   },
   setTypeOptionHelper: {
     color: 'rgba(222, 236, 214, 0.52)',
-    fontSize: 8,
+    fontSize: 7,
     fontFamily: 'Sora_600SemiBold',
   },
   setTypeOptionHelperActive: {
@@ -2217,9 +2656,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   exerciseCard: {
-    gap: 10,
-    padding: 10,
-    borderRadius: 23,
+    gap: 8,
+    padding: 9,
+    borderRadius: 20,
     backgroundColor: 'rgba(255, 255, 255, 0.035)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.07)',
@@ -2227,19 +2666,31 @@ const styles = StyleSheet.create({
   exerciseHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
-  exerciseDrag: {
+  exerciseIndexBadge: {
     width: 34,
     height: 34,
     borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    backgroundColor: 'rgba(156, 240, 46, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.18)',
+  },
+  exerciseIndexText: {
+    color: '#9CF02E',
+    fontSize: 10,
+    fontFamily: 'Sora_800ExtraBold',
   },
   exerciseCopy: {
     flex: 1,
     gap: 4,
+  },
+  exerciseHeaderMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   exerciseName: {
     color: '#F3F7EF',
@@ -2255,7 +2706,7 @@ const styles = StyleSheet.create({
   setChipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 7,
+    gap: 6,
   },
   setChip: {
     flexDirection: 'row',
@@ -2281,7 +2732,7 @@ const styles = StyleSheet.create({
   exerciseActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 6,
   },
   compactExerciseFooter: {
     minHeight: 42,
@@ -2315,20 +2766,20 @@ const styles = StyleSheet.create({
     fontFamily: 'Sora_800ExtraBold',
   },
   exerciseEditor: {
-    gap: 10,
-    padding: 10,
-    borderRadius: 18,
+    gap: 8,
+    padding: 9,
+    borderRadius: 16,
     backgroundColor: 'rgba(0, 0, 0, 0.22)',
     borderWidth: 1,
     borderColor: 'rgba(156, 240, 46, 0.13)',
   },
   seriesList: {
-    gap: 8,
+    gap: 7,
   },
   seriesCard: {
-    gap: 8,
-    padding: 9,
-    borderRadius: 16,
+    gap: 7,
+    padding: 8,
+    borderRadius: 14,
     backgroundColor: 'rgba(255, 255, 255, 0.035)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.07)',
@@ -2349,7 +2800,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 8,
   },
   seriesFooterField: {
     flexGrow: 1,
@@ -2452,6 +2903,37 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: 'Sora_600SemiBold',
   },
+  emptyExerciseState: {
+    gap: 10,
+    padding: 14,
+    borderRadius: 20,
+    alignItems: 'flex-start',
+    backgroundColor: 'rgba(255, 255, 255, 0.035)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.12)',
+  },
+  emptyExerciseIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#9CF02E',
+  },
+  emptyExerciseCopy: {
+    gap: 4,
+  },
+  emptyExerciseTitle: {
+    color: '#F3F7EF',
+    fontSize: 14,
+    fontFamily: 'Sora_800ExtraBold',
+  },
+  emptyExerciseText: {
+    color: 'rgba(222, 236, 214, 0.64)',
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: 'Sora_400Regular',
+  },
   addExerciseBox: {
     gap: 10,
     padding: 12,
@@ -2460,10 +2942,123 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(156, 240, 46, 0.14)',
   },
+  addExerciseHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  addExerciseHeaderCopy: {
+    flex: 1,
+    gap: 4,
+  },
   addExerciseTitle: {
     color: '#F3F7EF',
     fontSize: 15,
     fontFamily: 'Sora_800ExtraBold',
+  },
+  addExerciseSubtitle: {
+    color: 'rgba(222, 236, 214, 0.66)',
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: 'Sora_400Regular',
+  },
+  addExerciseBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(156, 240, 46, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.2)',
+  },
+  addExerciseBadgeText: {
+    color: '#9CF02E',
+    fontSize: 9,
+    fontFamily: 'Sora_800ExtraBold',
+    textTransform: 'uppercase',
+  },
+  quickSuggestionGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  quickSuggestionCard: {
+    flexGrow: 1,
+    flexBasis: 150,
+    minHeight: 88,
+    gap: 6,
+    padding: 11,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.13)',
+  },
+  quickSuggestionHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  quickSuggestionTitle: {
+    flex: 1,
+    color: '#F3F7EF',
+    fontSize: 12,
+    fontFamily: 'Sora_800ExtraBold',
+  },
+  quickSuggestionPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: '#9CF02E',
+  },
+  quickSuggestionPillText: {
+    color: '#061007',
+    fontSize: 9,
+    fontFamily: 'Sora_800ExtraBold',
+  },
+  quickSuggestionText: {
+    color: 'rgba(222, 236, 214, 0.62)',
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: 'Sora_400Regular',
+  },
+  quickSuggestionMeta: {
+    color: '#9CF02E',
+    fontSize: 9,
+    fontFamily: 'Sora_700Bold',
+  },
+  quickSuggestionAction: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 2,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#9CF02E',
+  },
+  quickSuggestionActionText: {
+    color: '#061007',
+    fontSize: 9,
+    fontFamily: 'Sora_800ExtraBold',
+  },
+  addExerciseHint: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 10,
+    borderRadius: 16,
+    backgroundColor: 'rgba(156, 240, 46, 0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(156, 240, 46, 0.13)',
+  },
+  addExerciseHintText: {
+    flex: 1,
+    color: 'rgba(222, 236, 214, 0.68)',
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: 'Sora_400Regular',
   },
   formActions: {
     flexDirection: 'row',
@@ -2501,12 +3096,12 @@ const styles = StyleSheet.create({
     fontFamily: 'Sora_800ExtraBold',
   },
   ghostButton: {
-    minHeight: 38,
+    minHeight: 34,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    paddingHorizontal: 11,
+    gap: 6,
+    paddingHorizontal: 10,
     borderRadius: 999,
     backgroundColor: 'rgba(255, 255, 255, 0.04)',
     borderWidth: 1,
@@ -2517,7 +3112,7 @@ const styles = StyleSheet.create({
   },
   ghostButtonText: {
     color: '#9CF02E',
-    fontSize: 10,
+    fontSize: 9,
     fontFamily: 'Sora_800ExtraBold',
   },
   ghostButtonDangerText: {
